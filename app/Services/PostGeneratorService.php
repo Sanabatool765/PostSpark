@@ -1,0 +1,248 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+
+class PostGeneratorService
+{
+    /**
+     * @param  string|null  $imagePath  Path on the "public" disk (e.g. "generation-images/xyz.jpg").
+     */
+    public function generate(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', ?string $imagePath = null): array
+    {
+        if (config('services.anthropic.fake')) {
+            return $this->fakeVariations($topic !== '' ? $topic : 'this image', $tone, $platform);
+        }
+
+        if ($imagePath) {
+            return $this->geminiVariationsWithImage($imagePath, $topic, $tone, $platform, $keywords, $link);
+        }
+
+        return $this->geminiVariations($topic, $tone, $platform, $keywords, $link);
+    }
+
+    private function fakeVariations(string $topic, string $tone, string $platform): array
+    {
+        $pool = [
+            "Introducing something worth your attention: {$topic}. We built this with our customers in mind — quality you can trust, results you'll love.",
+            "Here's what's new: {$topic}. Limited availability, so don't wait too long to check it out.",
+            "We're excited to share this with you. {$topic} — designed to make a real difference for you.",
+            "Big things are happening. {$topic}. Join thousands who've already made the switch.",
+            "Your next favorite thing just arrived: {$topic}. Available now — see what the buzz is about.",
+            "We listened, and we delivered. {$topic}. This is exactly what you've been asking for.",
+            "Quality meets value: {$topic}. Because you deserve nothing less than the best.",
+            "This just got a whole lot better: {$topic}. Discover why our customers keep coming back.",
+        ];
+
+        $keys = array_rand($pool, 3);
+
+        $variations = [];
+
+        foreach ($keys as $key) {
+            $fullText = $pool[$key];
+
+            $variations[] = [
+                'post_text' => $fullText,
+                'hashtags' => $this->sampleHashtags($platform),
+                'character_count' => mb_strlen($fullText),
+            ];
+        }
+
+        return $variations;
+    }
+
+    private function sampleHashtags(string $platform): string
+    {
+        $hashtagSets = [
+            'instagram' => '#NewLaunch #ShopNow #QualityFirst #TrendingNow',
+            'linkedin' => '#Innovation #Business #Growth',
+            'twitter' => '#NewLaunch #Trending',
+            'facebook' => '#NewLaunch #ShopLocal #CustomerFirst',
+        ];
+
+        return $hashtagSets[$platform] ?? '#NewLaunch #ShopNow';
+    }
+
+    /**
+     * REAL MODE — Gemini API se variations.
+     */
+    private function geminiVariations(string $topic, string $tone, string $platform, string $keywords = '', string $link = ''): array
+    {
+        $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link);
+
+        $response = $this->callGemini([
+            'contents' => [[
+                'role' => 'user',
+                'parts' => [
+                    ['text' => $prompt],
+                ],
+            ]],
+            'generationConfig' => [
+                'temperature' => 0.9,
+                'maxOutputTokens' => 2000,
+            ],
+        ], timeoutSeconds: 60);
+
+        if (! $response->successful()) {
+            throw new \Exception('AI request failed: ' . $response->body());
+        }
+
+        $text = $response->json('candidates.0.content.parts.0.text', '');
+
+        return $this->parseResponse($text);
+    }
+
+    /**
+     * REAL MODE (multimodal) — image + optional topic text, Gemini vision.
+     */
+    private function geminiVariationsWithImage(string $imagePath, string $topic, string $tone, string $platform, string $keywords = '', string $link = ''): array
+    {
+        $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link, hasImage: true);
+
+        $disk = Storage::disk('public');
+        $mimeType = $disk->mimeType($imagePath) ?: 'image/jpeg';
+        $base64 = base64_encode($disk->get($imagePath));
+
+        // Vision requests take noticeably longer than text-only ones under
+        // normal conditions, so they get a longer timeout before giving up.
+        $response = $this->callGemini([
+            'contents' => [[
+                'role' => 'user',
+                'parts' => [
+                    ['text' => $prompt],
+                    ['inline_data' => ['mime_type' => $mimeType, 'data' => $base64]],
+                ],
+            ]],
+            'generationConfig' => [
+                'temperature' => 0.9,
+                'maxOutputTokens' => 2000,
+            ],
+        ], timeoutSeconds: 120);
+
+        if (! $response->successful()) {
+            throw new \Exception('AI request failed: ' . $response->body());
+        }
+
+        $text = $response->json('candidates.0.content.parts.0.text', '');
+
+        return $this->parseResponse($text);
+    }
+
+    /**
+     * POST to Gemini's generateContent endpoint, retrying once (after a short
+     * pause) if the failure looks transient — a 503/UNAVAILABLE response, or
+     * a connection-level timeout — since Gemini intermittently returns those
+     * under high demand rather than any bug in the request itself.
+     */
+    private function callGemini(array $body, int $timeoutSeconds): Response
+    {
+        $apiKey = config('services.gemini.key');
+        $model = 'gemini-flash-latest';
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
+
+        $maxAttempts = 2;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            try {
+                $response = Http::timeout($timeoutSeconds)->post($url, $body);
+            } catch (ConnectionException $e) {
+                if ($attempt < $maxAttempts) {
+                    $this->waitBeforeRetry();
+                    continue;
+                }
+
+                throw new \Exception('AI request failed: ' . $e->getMessage());
+            }
+
+            if ($response->successful() || $attempt === $maxAttempts || ! $this->isRetryableGeminiError($response)) {
+                return $response;
+            }
+
+            $this->waitBeforeRetry();
+        }
+
+        return $response;
+    }
+
+    private function isRetryableGeminiError(Response $response): bool
+    {
+        return $response->status() === 503 || $response->json('error.status') === 'UNAVAILABLE';
+    }
+
+    private function waitBeforeRetry(): void
+    {
+        // Skip the real pause under tests so the suite stays fast.
+        if (! app()->environment('testing')) {
+            sleep(2);
+        }
+    }
+
+    private function buildPrompt(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', bool $hasImage = false): string
+    {
+        $platformRules = [
+            'instagram' => 'Visual caption style, emoji-friendly, 8-12 hashtags, max 2200 characters.',
+            'linkedin' => 'Professional, value-driven, longer form, 2-3 hashtags only, no emojis overload.',
+            'twitter' => 'Concise and punchy, under 280 characters including hashtags, 1-3 hashtags.',
+            'facebook' => 'Conversational, community-focused, medium length, 2-4 hashtags.',
+        ];
+
+        $rules = $platformRules[$platform] ?? 'General social media style.';
+
+        $supportingDetails = '';
+
+        if (trim($keywords) !== '') {
+            $supportingDetails .= "\nKey points/keywords to emphasize (supporting details — weave in naturally, do not treat as the main topic): {$keywords}";
+        }
+
+        if (trim($link) !== '') {
+            $supportingDetails .= "\nLink or product being featured (supporting detail — reference naturally if relevant, do not treat as the main topic): {$link}";
+        }
+
+        if ($hasImage && trim($topic) === '') {
+            $topicInstruction = 'An image is attached. Look at it and write 3 distinct post captions describing or inspired by what you see';
+        } elseif ($hasImage) {
+            $topicInstruction = "An image is attached. Write 3 distinct post variations about this topic: \"$topic\", using the image as visual context";
+        } else {
+            $topicInstruction = "Write 3 distinct post variations about this topic: \"$topic\"";
+        }
+
+        return <<<PROMPT
+You are a social media copywriter. $topicInstruction.
+
+Tone: $tone
+Platform: $platform
+Platform rules: $rules
+$supportingDetails
+
+Each variation must have a different angle or hook.
+
+Respond ONLY with valid JSON in exactly this format, no other text, no markdown fences:
+{"variations":[{"post_text":"...","hashtags":"#tag1 #tag2"},{"post_text":"...","hashtags":"..."},{"post_text":"...","hashtags":"..."}]}
+PROMPT;
+    }
+
+    private function parseResponse(string $text): array
+    {
+        // Gemini kabhi ```json fences laga deta hai — hata do
+        $clean = trim(str_replace(['```json', '```'], '', $text));
+
+        $data = json_decode($clean, true);
+
+        if (! isset($data['variations']) || ! is_array($data['variations'])) {
+            throw new \Exception('AI response could not be parsed.');
+        }
+
+        return array_map(function ($v) {
+            $postText = $v['post_text'] ?? '';
+            return [
+                'post_text' => $postText,
+                'hashtags' => $v['hashtags'] ?? '',
+                'character_count' => mb_strlen($postText),
+            ];
+        }, $data['variations']);
+    }
+}

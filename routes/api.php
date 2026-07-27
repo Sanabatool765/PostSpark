@@ -1,0 +1,11 @@
+<?php
+
+use App\Http\Controllers\Api\GenerationController;
+use App\Http\Controllers\Api\SavedPostController;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('generate', [GenerationController::class, 'store']);
+    Route::get('history', [GenerationController::class, 'index']);
+    Route::get('saved-posts', [SavedPostController::class, 'index']);
+});
