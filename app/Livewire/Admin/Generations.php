@@ -14,6 +14,8 @@ class Generations extends Component
 
     public function render()
     {
+        Generation::reapStale();
+
         $generations = Generation::with('user')
             ->latest()
             ->paginate(15);

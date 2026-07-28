@@ -104,8 +104,24 @@ class PostGeneratorService
         $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link, hasImage: true);
 
         $disk = Storage::disk('public');
+
+        // The "public" disk config has 'throw' => false, so a missing/unreadable
+        // file wouldn't raise an exception here on its own — get() would just
+        // return null and we'd silently send Gemini an empty image. Check
+        // explicitly and fail loudly instead, so the caller's try/catch can
+        // mark the generation as failed with a clear reason.
+        if (! $disk->exists($imagePath)) {
+            throw new \RuntimeException("Uploaded image not found on disk: {$imagePath}");
+        }
+
+        $contents = $disk->get($imagePath);
+
+        if ($contents === null || $contents === '') {
+            throw new \RuntimeException("Uploaded image could not be read from disk: {$imagePath}");
+        }
+
         $mimeType = $disk->mimeType($imagePath) ?: 'image/jpeg';
-        $base64 = base64_encode($disk->get($imagePath));
+        $base64 = base64_encode($contents);
 
         // Vision requests take noticeably longer than text-only ones under
         // normal conditions, so they get a longer timeout before giving up.

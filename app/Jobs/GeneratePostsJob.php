@@ -55,9 +55,24 @@ class GeneratePostsJob implements ShouldQueue
             return;
         }
 
-        $generation->update(['status' => 'processing']);
-
+        // Everything below — including the very first status write — is inside
+        // the try block. Previously "processing" was set *before* try started,
+        // so a failure in that single query (or anything else ahead of the AI
+        // call) would leave the row at "pending" forever with nothing left to
+        // catch it. Image generations push a much bigger payload through this
+        // method (base64 image + vision response) than text-only ones, so they
+        // hit that kind of edge case far more often in practice.
         try {
+            $generation->update(['status' => 'processing']);
+
+            // Base64 inflates the image ~33%, and the HTTP client buffers the
+            // full request and response body in memory — bump the ceiling for
+            // the vision path so a default 128M limit can't silently kill this
+            // mid-request on a constrained container.
+            if ($this->imagePath) {
+                ini_set('memory_limit', '512M');
+            }
+
             $results = $service->generate(
                 $this->topic,
                 $this->tone,
@@ -68,7 +83,7 @@ class GeneratePostsJob implements ShouldQueue
             );
 
             $generation->variations()->createMany($results);
-            $generation->update(['status' => 'completed']);
+            $generation->update(['status' => 'completed', 'error_message' => null]);
 
             // One credit per successful generation — matches the invariant the
             // admin Credits Usage widget relies on (generations count = credits spent).
@@ -87,11 +102,29 @@ class GeneratePostsJob implements ShouldQueue
             Log::error('GeneratePostsJob failed', [
                 'generation_id' => $this->generationId,
                 'platform' => $this->platform,
+                'has_image' => (bool) $this->imagePath,
                 'error' => $e->getMessage(),
             ]);
 
-            $generation->update(['status' => 'failed']);
+            $generation->update([
+                'status' => 'failed',
+                'error_message' => $e->getMessage(),
+            ]);
         }
+    }
+
+    /**
+     * Last-resort safety net: Laravel calls this if the job fails outside of
+     * handle()'s own try/catch (e.g. it never got a chance to run, or a fatal
+     * queue-level error occurred). Ensures the row still can't be left at
+     * "pending"/"processing" in that case.
+     */
+    public function failed(\Throwable $exception): void
+    {
+        Generation::whereKey($this->generationId)->update([
+            'status' => 'failed',
+            'error_message' => $exception->getMessage(),
+        ]);
     }
 
     /**
