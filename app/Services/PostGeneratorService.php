@@ -83,7 +83,11 @@ class PostGeneratorService
             ]],
             'generationConfig' => [
                 'temperature' => 0.9,
-                'maxOutputTokens' => 2000,
+                // Thinking tokens on gemini-flash-latest's reasoning mode share
+                // this same budget with the answer text — 2000 was tight enough
+                // that thinking alone could exhaust it before any JSON got
+                // written, truncating the response mid-string.
+                'maxOutputTokens' => 8192,
             ],
         ], timeoutSeconds: 60);
 
@@ -135,7 +139,15 @@ class PostGeneratorService
             ]],
             'generationConfig' => [
                 'temperature' => 0.9,
-                'maxOutputTokens' => 2000,
+                // Thinking tokens on gemini-flash-latest's reasoning mode share
+                // this same budget with the answer text — a real photo pulls in
+                // enough visual reasoning (~1600 thinking tokens observed) that
+                // the old 2000-token ceiling left no room to finish writing the
+                // JSON, truncating it mid-string. (thinkingConfig.thinkingBudget
+                // was tried to disable thinking outright, but this model rejects
+                // it with a 400 INVALID_ARGUMENT — raising the ceiling is what
+                // actually works.)
+                'maxOutputTokens' => 8192,
             ],
         ], timeoutSeconds: 120);
 
