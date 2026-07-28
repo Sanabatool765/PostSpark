@@ -6,9 +6,11 @@ use App\Models\SavedPost;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 
 #[Layout('layouts.dashboard')]
+#[Title('Calendar')]
 class Calendar extends Component
 {
     public int $year;

@@ -5,11 +5,13 @@ namespace App\Livewire;
 use App\Models\CreditPurchase;
 use App\Models\Team;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 use Stripe\Checkout\Session;
 use Stripe\Stripe;
 
 #[Layout('layouts.dashboard')]
+#[Title('Buy Credits')]
 class BuyCredits extends Component
 {
     public string $errorMessage = '';

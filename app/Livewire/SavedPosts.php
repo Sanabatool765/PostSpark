@@ -5,10 +5,12 @@ namespace App\Livewire;
 use App\Models\SavedPost;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 use Livewire\WithPagination;
 
 #[Layout('layouts.dashboard')]
+#[Title('Saved Posts')]
 class SavedPosts extends Component
 {
     use WithPagination;

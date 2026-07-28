@@ -1,4 +1,6 @@
 <x-app-layout>
+    <x-slot:title>Settings</x-slot:title>
+
     <div class="space-y-6">
         <x-ps.page-header icon="⚙️" title="Settings" subtitle="Manage your profile, security, and API access." />
 

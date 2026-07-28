@@ -5,10 +5,12 @@ namespace App\Livewire\Admin;
 use App\Models\User;
 use App\Notifications\RoleChanged;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 use Livewire\WithPagination;
 
 #[Layout('layouts.admin')]
+#[Title('Users')]
 class Users extends Component
 {
     use WithPagination;

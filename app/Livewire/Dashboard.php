@@ -7,9 +7,11 @@ use App\Models\SavedPost;
 use App\Models\TeamInvitation;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 
 #[Layout('layouts.dashboard')]
+#[Title('Dashboard')]
 class Dashboard extends Component
 {
     public function acceptInvitation(int $invitationId)

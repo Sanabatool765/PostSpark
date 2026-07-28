@@ -11,9 +11,11 @@ use App\Notifications\TeamInvitationReceived;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 
 #[Layout('layouts.dashboard')]
+#[Title('Team')]
 class Show extends Component
 {
     public Team $team;

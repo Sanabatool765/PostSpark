@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Models\Generation;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -11,6 +12,7 @@ use PhpOffice\PhpWord\IOFactory;
 use PhpOffice\PhpWord\PhpWord;
 
 #[Layout('layouts.dashboard')]
+#[Title('History')]
 class History extends Component
 {
     use WithPagination;

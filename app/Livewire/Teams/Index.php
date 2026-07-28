@@ -4,9 +4,11 @@ namespace App\Livewire\Teams;
 
 use App\Models\Team;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Title;
 use Livewire\Component;
 
 #[Layout('layouts.dashboard')]
+#[Title('Teams')]
 class Index extends Component
 {
     public string $name = '';
