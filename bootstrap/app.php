@@ -17,6 +17,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => \App\Http\Middleware\IsAdmin::class,
         ]);
 
+        // Lets same-origin fetch() calls (e.g. the Image Generator's Alpine
+        // component) authenticate to routes/api.php using the logged-in
+        // session cookie instead of a separate Sanctum personal access token.
+        $middleware->statefulApi();
+
         // Railway's edge proxy has no fixed IP range, so trust all proxies
         // for X-Forwarded-* headers. Without this, Laravel reads the scheme
         // of the internal proxy->container hop (http) instead of the

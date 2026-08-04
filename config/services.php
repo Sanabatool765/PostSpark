@@ -32,6 +32,11 @@ return [
         'key' => env('GEMINI_API_KEY'),
     ],
 
+    'stable_diffusion' => [
+        'url' => env('STABLE_DIFFUSION_URL', 'http://127.0.0.1:7860'),
+        'fake' => env('FAKE_SD', false),
+    ],
+
     'stripe' => [
         'key' => env('STRIPE_KEY'),
         'secret' => env('STRIPE_SECRET'),
