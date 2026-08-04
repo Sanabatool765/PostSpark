@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\BrandVoice;
 use App\Models\Generation;
 use App\Models\Team;
 use App\Models\User;
@@ -73,6 +74,8 @@ class GeneratePostsJob implements ShouldQueue
                 ini_set('memory_limit', '512M');
             }
 
+            $brandVoice = BrandVoice::activeFor($generation->team_id, $generation->user_id);
+
             $results = $service->generate(
                 $this->topic,
                 $this->tone,
@@ -80,6 +83,7 @@ class GeneratePostsJob implements ShouldQueue
                 $this->keywords,
                 $this->link,
                 $this->imagePath,
+                $brandVoice,
             );
 
             $generation->variations()->createMany($results);

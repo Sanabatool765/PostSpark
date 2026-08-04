@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Jobs\GeneratePostsJob;
+use App\Models\BrandVoice;
 use App\Models\Generation;
 use App\Models\SavedPost;
 use App\Models\Team;
@@ -59,6 +60,31 @@ class Generator extends Component
 
     public array $platformOptions = ['instagram', 'linkedin', 'twitter', 'facebook'];
 
+    // ============ BULK GENERATE ============
+    public const BULK_MAX_TOPICS = 10;
+
+    public bool $bulkMode = false;
+
+    public array $bulkTopics = [''];
+
+    public ?string $bulkBatchId = null;
+
+    public string $bulkProcessingState = 'idle'; // idle | processing | done
+
+    public int $bulkCursor = 0;
+
+    public int $bulkSuccessCount = 0;
+
+    public int $bulkFailedCount = 0;
+
+    public int $bulkSkippedCount = 0;
+
+    // Indexed the same as bulkTopics at submit time: ['topic'=>, 'status'=>pending|processing|completed|failed|skipped, 'error_message'=>, 'platforms'=>[platform => ['generation_id'=>,'status'=>,'variations'=>[...]]]]
+    public array $bulkResults = [];
+
+    // Saved variations in bulk mode — keyed by "topicIndex|platform|variationIndex"
+    public array $bulkSavedKeys = [];
+
     public function mount()
     {
         // Self-healing sweep for rows abandoned by a killed process (see
@@ -106,6 +132,44 @@ class Generator extends Component
     public function removeImage()
     {
         $this->reset('image');
+    }
+
+    public function toggleBulkMode()
+    {
+        $this->bulkMode = ! $this->bulkMode;
+    }
+
+    public function addBulkTopic()
+    {
+        if (count($this->bulkTopics) >= self::BULK_MAX_TOPICS) {
+            return;
+        }
+
+        $this->bulkTopics[] = '';
+    }
+
+    public function removeBulkTopic(int $index)
+    {
+        unset($this->bulkTopics[$index]);
+
+        $this->bulkTopics = array_values($this->bulkTopics);
+
+        if (empty($this->bulkTopics)) {
+            $this->bulkTopics = [''];
+        }
+    }
+
+    /**
+     * Rough running estimate shown to the user while filling out the batch —
+     * one credit per topic row per selected platform, mirroring the single
+     * generation flow's "1 credit per platform" cost. Counts every row rather
+     * than only non-blank ones so it updates immediately on Add/Remove clicks
+     * without needing the topic textareas to sync on every keystroke.
+     */
+    #[Computed]
+    public function bulkCreditEstimate(): int
+    {
+        return count($this->bulkTopics) * count($this->platforms);
     }
 
     public function generate()
@@ -310,6 +374,201 @@ class Generator extends Component
         $this->generate();
     }
 
+    /**
+     * Kicks off a bulk batch: validates the shared tone/platforms and every
+     * non-blank topic, then seeds $bulkResults with one "pending" row per
+     * topic. Actual generation happens one topic at a time via
+     * processBulkTopic(), called repeatedly from the view — this method only
+     * sets the batch up so the UI can render the pending list immediately.
+     */
+    public function startBulkGenerate()
+    {
+        $this->validate([
+            'tone' => 'required|in:'.implode(',', $this->tones),
+            'platforms' => 'required|array|min:1',
+            'platforms.*' => 'in:'.implode(',', $this->platformOptions),
+        ]);
+
+        $topics = collect($this->bulkTopics)
+            ->map(fn ($t) => trim($t))
+            ->filter(fn ($t) => $t !== '')
+            ->values();
+
+        if ($topics->isEmpty()) {
+            $this->errorMessage = 'Add at least one topic to generate.';
+            return;
+        }
+
+        foreach ($topics as $t) {
+            if (mb_strlen($t) < 5 || mb_strlen($t) > 500) {
+                $this->errorMessage = 'Each topic must be between 5 and 500 characters.';
+                return;
+            }
+        }
+
+        $user = auth()->user()->fresh();
+        $creditSource = $user->creditPool();
+        $teamId = $creditSource instanceof Team ? $creditSource->id : null;
+
+        $this->errorMessage = '';
+        $this->activeTeamId = $teamId;
+        $this->bulkBatchId = (string) Str::uuid();
+        $this->bulkCursor = 0;
+        $this->bulkSuccessCount = 0;
+        $this->bulkFailedCount = 0;
+        $this->bulkSkippedCount = 0;
+        $this->bulkSavedKeys = [];
+
+        $this->bulkResults = $topics->map(fn ($t) => [
+            'topic' => $t,
+            'status' => 'pending',
+            'error_message' => null,
+            'platforms' => [],
+        ])->values()->toArray();
+
+        $this->bulkProcessingState = 'processing';
+
+        // Same reasoning as generate() — QUEUE_CONNECTION=sync runs every
+        // platform's Gemini call inline, and a full batch chains several of
+        // these one-topic-at-a-time round trips.
+        set_time_limit(120);
+    }
+
+    /**
+     * Processes exactly one topic in the current bulk batch, then advances
+     * the cursor. Called repeatedly from the view (one Livewire round trip
+     * per topic) so the UI can show each topic's spinner/checkmark/x as it
+     * resolves, rather than one spinner for the whole batch. Wrapping each
+     * topic's work in its own try/catch mirrors the pattern already used for
+     * single generations: one bad topic is marked failed and the batch moves
+     * on to the next, instead of aborting everything after it.
+     */
+    public function processBulkTopic()
+    {
+        if ($this->bulkProcessingState !== 'processing') {
+            return;
+        }
+
+        $index = $this->bulkCursor;
+
+        if (! isset($this->bulkResults[$index])) {
+            $this->bulkProcessingState = 'done';
+            return;
+        }
+
+        $topic = $this->bulkResults[$index]['topic'];
+
+        $user = auth()->user()->fresh();
+        $creditSource = $user->creditPool();
+        $teamId = $creditSource instanceof Team ? $creditSource->id : null;
+        $creditsNeeded = count($this->platforms);
+
+        // Checked fresh for every topic (not just once up front) since
+        // credits deplete as the batch runs — a topic that can't be afforded
+        // by the time its turn comes up is skipped rather than generated.
+        if ($creditSource->credits < $creditsNeeded) {
+            $this->bulkResults[$index]['status'] = 'skipped';
+            $this->bulkResults[$index]['error_message'] = 'Skipped — not enough credits remaining.';
+            $this->bulkSkippedCount++;
+            $this->advanceBulkCursor();
+            return;
+        }
+
+        $this->bulkResults[$index]['status'] = 'processing';
+
+        try {
+            $platformResults = [];
+
+            foreach ($this->platforms as $platform) {
+                $generation = Generation::create([
+                    'user_id' => $user->id,
+                    'team_id' => $teamId,
+                    'batch_id' => $this->bulkBatchId,
+                    'status' => 'pending',
+                    'topic' => $topic,
+                    'tone' => $this->tone,
+                    'platform' => $platform,
+                ]);
+
+                // QUEUE_CONNECTION=sync runs this to completion before
+                // dispatch() returns, and GeneratePostsJob catches its own
+                // failures — the row is guaranteed to be 'completed' or
+                // 'failed' by the time we read it back below.
+                GeneratePostsJob::dispatch($generation->id, $topic, $this->tone, $platform);
+
+                $generation->refresh()->load('variations');
+
+                $platformResults[$platform] = [
+                    'generation_id' => $generation->id,
+                    'status' => $generation->status,
+                    'variations' => $generation->variations->map(fn ($v) => [
+                        'post_text' => $v->post_text,
+                        'hashtags' => $v->hashtags,
+                        'character_count' => $v->character_count,
+                    ])->toArray(),
+                ];
+            }
+
+            $this->bulkResults[$index]['platforms'] = $platformResults;
+
+            $anySucceeded = collect($platformResults)->contains(fn ($r) => $r['status'] === 'completed');
+            $this->bulkResults[$index]['status'] = $anySucceeded ? 'completed' : 'failed';
+
+            if (! $anySucceeded) {
+                $this->bulkResults[$index]['error_message'] = 'Generation failed for every selected platform.';
+            }
+
+            $anySucceeded ? $this->bulkSuccessCount++ : $this->bulkFailedCount++;
+        } catch (\Throwable $e) {
+            Log::error('Bulk generate: topic failed', [
+                'batch_id' => $this->bulkBatchId,
+                'topic' => $topic,
+                'error' => $e->getMessage(),
+            ]);
+
+            $this->bulkResults[$index]['status'] = 'failed';
+            $this->bulkResults[$index]['error_message'] = $e->getMessage();
+            $this->bulkFailedCount++;
+        }
+
+        $this->advanceBulkCursor();
+    }
+
+    private function advanceBulkCursor(): void
+    {
+        $this->bulkCursor++;
+
+        if ($this->bulkCursor >= count($this->bulkResults)) {
+            $this->bulkProcessingState = 'done';
+        }
+    }
+
+    public function saveBulk(int $topicIndex, string $platform, int $variationIndex)
+    {
+        $key = $topicIndex.'|'.$platform.'|'.$variationIndex;
+
+        if (in_array($key, $this->bulkSavedKeys, true)) {
+            return;
+        }
+
+        $v = $this->bulkResults[$topicIndex]['platforms'][$platform]['variations'][$variationIndex] ?? null;
+
+        if (! $v) {
+            return;
+        }
+
+        SavedPost::create([
+            'user_id' => auth()->id(),
+            'team_id' => $this->activeTeamId,
+            'post_text' => $v['post_text'],
+            'hashtags' => $v['hashtags'],
+            'tone' => $this->tone,
+            'platform' => $platform,
+        ]);
+
+        $this->bulkSavedKeys[] = $key;
+    }
+
     public function save(string $platform, int $index)
     {
         $key = $platform.'|'.$index;
@@ -381,6 +640,21 @@ class Generator extends Component
             ->latest()
             ->limit(4)
             ->get();
+    }
+
+    /**
+     * The brand voice actually shaping generations right now, for the small
+     * "Brand Voice: [Name] is active" indicator near the Tone selector — the
+     * same personal/team context GeneratePostsJob resolves at generation time,
+     * so this never claims a voice is active that generation wouldn't apply.
+     */
+    #[Computed]
+    public function activeBrandVoice()
+    {
+        $creditSource = auth()->user()->creditPool();
+        $teamId = $creditSource instanceof Team ? $creditSource->id : null;
+
+        return BrandVoice::activeFor($teamId, auth()->id());
     }
 
     public function render()

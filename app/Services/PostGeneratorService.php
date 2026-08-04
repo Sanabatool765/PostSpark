@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\BrandVoice;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -11,18 +12,21 @@ class PostGeneratorService
 {
     /**
      * @param  string|null  $imagePath  Path on the "public" disk (e.g. "generation-images/xyz.jpg").
+     * @param  BrandVoice|null  $brandVoice  The generating user/team's active brand voice, if any.
+     *                                       Shapes wording/personality on top of $tone — passing null
+     *                                       (the default) reproduces today's behavior exactly.
      */
-    public function generate(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', ?string $imagePath = null): array
+    public function generate(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', ?string $imagePath = null, ?BrandVoice $brandVoice = null): array
     {
         if (config('services.anthropic.fake')) {
             return $this->fakeVariations($topic !== '' ? $topic : 'this image', $tone, $platform);
         }
 
         if ($imagePath) {
-            return $this->geminiVariationsWithImage($imagePath, $topic, $tone, $platform, $keywords, $link);
+            return $this->geminiVariationsWithImage($imagePath, $topic, $tone, $platform, $keywords, $link, $brandVoice);
         }
 
-        return $this->geminiVariations($topic, $tone, $platform, $keywords, $link);
+        return $this->geminiVariations($topic, $tone, $platform, $keywords, $link, $brandVoice);
     }
 
     private function fakeVariations(string $topic, string $tone, string $platform): array
@@ -70,9 +74,9 @@ class PostGeneratorService
     /**
      * REAL MODE — Gemini API se variations.
      */
-    private function geminiVariations(string $topic, string $tone, string $platform, string $keywords = '', string $link = ''): array
+    private function geminiVariations(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', ?BrandVoice $brandVoice = null): array
     {
-        $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link);
+        $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link, brandVoice: $brandVoice);
 
         $response = $this->callGemini([
             'contents' => [[
@@ -103,9 +107,9 @@ class PostGeneratorService
     /**
      * REAL MODE (multimodal) — image + optional topic text, Gemini vision.
      */
-    private function geminiVariationsWithImage(string $imagePath, string $topic, string $tone, string $platform, string $keywords = '', string $link = ''): array
+    private function geminiVariationsWithImage(string $imagePath, string $topic, string $tone, string $platform, string $keywords = '', string $link = '', ?BrandVoice $brandVoice = null): array
     {
-        $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link, hasImage: true);
+        $prompt = $this->buildPrompt($topic, $tone, $platform, $keywords, $link, hasImage: true, brandVoice: $brandVoice);
 
         $disk = Storage::disk('public');
 
@@ -209,7 +213,7 @@ class PostGeneratorService
         }
     }
 
-    private function buildPrompt(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', bool $hasImage = false): string
+    private function buildPrompt(string $topic, string $tone, string $platform, string $keywords = '', string $link = '', bool $hasImage = false, ?BrandVoice $brandVoice = null): string
     {
         $platformRules = [
             'instagram' => 'Visual caption style, emoji-friendly, 8-12 hashtags, max 2200 characters.',
@@ -229,6 +233,12 @@ class PostGeneratorService
         if (trim($link) !== '') {
             $supportingDetails .= "\nLink or product being featured (supporting detail — reference naturally if relevant, do not treat as the main topic): {$link}";
         }
+
+        // Folded into the same $supportingDetails slot (rather than its own
+        // template line) so that with no active brand voice — the vast
+        // majority of calls — the prompt is byte-for-byte identical to
+        // before this feature existed.
+        $supportingDetails .= $this->buildBrandVoiceGuidance($brandVoice);
 
         if ($hasImage && trim($topic) === '') {
             $topicInstruction = 'An image is attached. Look at it and write 3 distinct post captions describing or inspired by what you see';
@@ -251,6 +261,40 @@ Each variation must have a different angle or hook.
 Respond ONLY with valid JSON in exactly this format, no other text, no markdown fences:
 {"variations":[{"post_text":"...","hashtags":"#tag1 #tag2"},{"post_text":"...","hashtags":"..."},{"post_text":"...","hashtags":"..."}]}
 PROMPT;
+    }
+
+    /**
+     * Few-shot brand voice guidance, layered on top of $tone rather than
+     * replacing it — Tone controls formality level, this shapes wording and
+     * personality. Returns '' when there's no active brand voice, so the
+     * prompt (and therefore generation behavior) is byte-for-byte identical
+     * to before this feature existed.
+     */
+    private function buildBrandVoiceGuidance(?BrandVoice $brandVoice): string
+    {
+        if (! $brandVoice) {
+            return '';
+        }
+
+        $guidance = "\nBrand voice guidance — on top of the Tone above (Tone sets the formality level; this shapes wording and personality), write in this brand's established voice:";
+        $guidance .= "\nPersonality traits: {$brandVoice->personality_traits}";
+
+        if (trim((string) $brandVoice->things_to_avoid) !== '') {
+            $guidance .= "\nAvoid: {$brandVoice->things_to_avoid}";
+        }
+
+        $samplePosts = array_filter((array) $brandVoice->sample_posts, fn ($p) => trim((string) $p) !== '');
+
+        if (! empty($samplePosts)) {
+            $guidance .= "\nHere are examples of this brand's voice — match the style, word choice, and rhythm, but do not copy them verbatim:";
+
+            foreach (array_values($samplePosts) as $i => $post) {
+                $num = $i + 1;
+                $guidance .= "\n{$num}. \"{$post}\"";
+            }
+        }
+
+        return $guidance;
     }
 
     private function parseResponse(string $text): array
