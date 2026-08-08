@@ -19,6 +19,11 @@ class GeneratedImage extends Model
         return $this->belongsTo(Variation::class);
     }
 
+    public function publishedPosts()
+    {
+        return $this->hasMany(PublishedPost::class);
+    }
+
     public function getImageUrlAttribute(): ?string
     {
         return $this->image_path ? Storage::disk('public')->url($this->image_path) : null;

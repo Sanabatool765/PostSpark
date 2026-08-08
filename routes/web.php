@@ -40,6 +40,15 @@ Route::get('calendar', \App\Livewire\Calendar::class)
     ->middleware(['auth'])
     ->name('calendar');
 
+Route::get('social-accounts', \App\Livewire\SocialAccounts::class)
+    ->middleware(['auth'])
+    ->name('social-accounts');
+
+Route::prefix('social')->name('social.')->middleware(['auth'])->group(function () {
+    Route::get('{platform}/redirect', [\App\Http\Controllers\SocialAccountController::class, 'redirect'])->name('redirect');
+    Route::get('{platform}/callback', [\App\Http\Controllers\SocialAccountController::class, 'callback'])->name('callback');
+});
+
 Route::prefix('teams')->name('teams.')->middleware(['auth'])->group(function () {
     Route::get('/', \App\Livewire\Teams\Index::class)->name('index');
     Route::get('/{team}', \App\Livewire\Teams\Show::class)->name('show');

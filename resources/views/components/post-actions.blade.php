@@ -1,0 +1,193 @@
+@props(['variationId', 'postText', 'hashtags', 'accounts', 'images' => []])
+
+<div
+    x-data="{
+        images: @js($images),
+        selectedImageId: {{ !empty($images) ? end($images)['id'] : 'null' }},
+        generating: false,
+        generateError: '',
+        outOfCredits: false,
+
+        publishing: false,
+        selectedAccount: '{{ $accounts->first()?->id ?? '' }}',
+        publishedUrl: null,
+        publishError: '',
+
+        selectedImage() {
+            return this.images.find(img => img.id === this.selectedImageId) || null;
+        },
+
+        selectImage(id) {
+            this.selectedImageId = (this.selectedImageId === id) ? null : id;
+        },
+
+        async generateImage() {
+            this.generating = true;
+            this.generateError = '';
+            this.outOfCredits = false;
+
+            try {
+                const response = await fetch('/api/variations/{{ $variationId }}/generate-image', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
+                    },
+                });
+
+                const data = await response.json();
+
+                if (! response.ok) {
+                    if (response.status === 402) {
+                        this.outOfCredits = true;
+                    } else {
+                        this.generateError = data.message || 'Something went wrong.';
+                    }
+                    return;
+                }
+
+                this.images.push({ id: data.id, url: data.image_url });
+                this.selectedImageId = data.id;
+            } catch (e) {
+                this.generateError = 'Network error. Please try again.';
+            } finally {
+                this.generating = false;
+            }
+        },
+
+        async deleteImage(id) {
+            try {
+                await fetch(`/api/generated-images/${id}`, {
+                    method: 'DELETE',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
+                    },
+                });
+            } finally {
+                this.images = this.images.filter(img => img.id !== id);
+                if (this.selectedImageId === id) {
+                    this.selectedImageId = this.images.length ? this.images[this.images.length - 1].id : null;
+                }
+            }
+        },
+
+        async publish() {
+            if (! this.selectedAccount) return;
+
+            this.publishing = true;
+            this.publishError = '';
+            this.publishedUrl = null;
+
+            try {
+                const response = await fetch('/api/variations/{{ $variationId }}/publish', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
+                    },
+                    body: JSON.stringify({
+                        social_account_id: this.selectedAccount,
+                        generated_image_id: this.selectedImageId,
+                        caption: @js($postText),
+                        hashtags: @js($hashtags),
+                    }),
+                });
+
+                const data = await response.json();
+
+                if (! response.ok) {
+                    this.publishError = data.message || 'Something went wrong.';
+                    return;
+                }
+
+                this.publishedUrl = data.external_post_url;
+            } catch (e) {
+                this.publishError = 'Network error. Please try again.';
+            } finally {
+                this.publishing = false;
+            }
+        },
+    }"
+    class="mt-3 pt-3 border-t border-gray-100 space-y-3"
+>
+    {{-- Image gallery --}}
+    <div>
+        <template x-if="images.length">
+            <div class="flex gap-2 flex-wrap mb-2">
+                <template x-for="img in images" :key="img.id">
+                    <div class="relative">
+                        <img :src="img.url" x-on:click="selectImage(img.id)"
+                            :class="selectedImageId === img.id ? 'ring-2 ring-red-600' : 'ring-1 ring-gray-200 opacity-70 hover:opacity-100'"
+                            class="w-16 h-16 object-cover rounded-lg cursor-pointer transition">
+                        <button type="button" x-on:click="deleteImage(img.id)"
+                            class="absolute -top-1.5 -right-1.5 w-4 h-4 flex items-center justify-center rounded-full bg-white border border-gray-200 text-gray-400 hover:text-red-600 text-xs leading-none">
+                            &times;
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <template x-if="selectedImage()">
+            <div class="mb-2">
+                <img :src="selectedImage().url" class="w-full max-w-xs rounded-lg" alt="Selected image">
+                <p class="text-xs text-gray-400 mt-1">Selected — this image will be attached when you publish.</p>
+            </div>
+        </template>
+
+        <template x-if="images.length && !selectedImage()">
+            <p class="text-xs text-gray-400 mb-2">No image selected — will publish as text-only.</p>
+        </template>
+
+        <div class="flex items-center gap-2 flex-wrap">
+            <button x-on:click="generateImage()" type="button" :disabled="generating"
+                class="text-sm px-4 py-1 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                <span x-show="!generating" x-text="images.length ? '🔄 Generate another image' : '🖼️ Generate Image'"></span>
+                <span x-show="generating">Generating…</span>
+            </button>
+        </div>
+
+        <div x-show="outOfCredits" x-cloak class="p-2 bg-red-50 border border-red-200 rounded-lg mt-2">
+            <p class="text-red-600 text-xs">
+                ⚡ Not enough credits.
+                <a href="{{ route('buy-credits') }}" class="underline font-semibold" wire:navigate>Buy Credits →</a>
+            </p>
+        </div>
+
+        <p x-show="generateError" x-cloak x-text="generateError" class="text-xs text-red-600 mt-1"></p>
+    </div>
+
+    {{-- Publish --}}
+    <div class="pt-2 border-t border-gray-50">
+        @if ($accounts->isEmpty())
+            <a href="{{ route('social-accounts') }}" wire:navigate class="text-xs text-gray-400 underline">
+                Connect an account to publish
+            </a>
+        @else
+            <div class="flex items-center gap-2 flex-wrap">
+                <select x-model="selectedAccount" class="text-sm rounded-lg border-gray-200 shadow-sm py-1">
+                    @foreach ($accounts as $account)
+                        <option value="{{ $account->id }}">{{ $account->account_name }} ({{ ucfirst($account->platform) }})</option>
+                    @endforeach
+                </select>
+
+                <button x-on:click="publish()" type="button" :disabled="publishing"
+                    class="text-sm px-4 py-1 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                    <span x-show="!publishing">📤 Publish</span>
+                    <span x-show="publishing">Publishing…</span>
+                </button>
+            </div>
+
+            <p x-show="publishedUrl" x-cloak class="text-xs text-green-600 mt-1">
+                ✓ Published — <a :href="publishedUrl" target="_blank" class="underline">view post</a>
+            </p>
+
+            <p x-show="publishError" x-cloak x-text="publishError" class="text-xs text-red-600 mt-1"></p>
+        @endif
+    </div>
+</div>

@@ -396,7 +396,7 @@
                                                             @endif
                                                         </div>
 
-                                                        <x-generate-image-button :variation-id="$v['id']" />
+                                                        <x-post-actions :variation-id="$v['id']" :post-text="$v['post_text']" :hashtags="$v['hashtags']" :accounts="$this->socialAccounts" :images="$v['images'] ?? []" />
                                                     </div>
                                                 @endforeach
                                             @endif
@@ -493,7 +493,7 @@
                                                     @endif
                                                 </div>
 
-                                                <x-generate-image-button :variation-id="$v['id']" />
+                                                <x-post-actions :variation-id="$v['id']" :post-text="$v['post_text']" :hashtags="$v['hashtags']" :accounts="$this->socialAccounts" :images="$v['images'] ?? []" />
                                             @endif
                                         </div>
                                     @endforeach

@@ -51,6 +51,10 @@ Generated images are produced via a provider-swappable architecture (Strategy/Dr
 - Generation is triggered per caption card (`Variation`), not from a free-text prompt — `App\Services\ImageGeneration\ImagePromptBuilder` turns the selected caption into a professional image prompt via Gemini before it ever reaches the image provider.
 - **Adding a new provider**: implement `App\Contracts\ImageProviderInterface` (one method — take a prompt, return raw image bytes), add its config block under `config/image_generation.php`, and add one line to the `match` in `App\Services\ImageGeneration\ImageGenerationManager::driver()`. Nothing else in the codebase needs to change — `ImageGenerationService` and the controller never know which provider is active.
 
+## PostSpark: Social Publishing
+
+Same provider-swappable pattern as image generation, via `App\Contracts\PublishProviderInterface` and `App\Services\SocialPublishing\PublishManager`. `MetaGraphDriver` (Facebook + Instagram), `LinkedInDriver`, and `TwitterDriver` are all real, production-ready implementations — each needs its own platform's App credentials to actually connect/publish. Full details — required env vars, each platform's OAuth flow, permissions/scopes, token storage/refresh strategy, image upload flow, error handling, and retry strategy — are in **[docs/social-publishing.md](docs/social-publishing.md)**.
+
 ## Contributing
 
 Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).

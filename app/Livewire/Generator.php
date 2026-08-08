@@ -643,6 +643,16 @@ class Generator extends Component
     }
 
     /**
+     * This user's connected social accounts, for the "Publish" picker under
+     * each caption card.
+     */
+    #[Computed]
+    public function socialAccounts()
+    {
+        return app(\App\Repositories\SocialAccountRepository::class)->forUser(auth()->id());
+    }
+
+    /**
      * Last few generations for this user, shown in the "Recent Generations" sidebar list.
      */
     #[Computed]

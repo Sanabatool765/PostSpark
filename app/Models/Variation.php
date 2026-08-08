@@ -17,4 +17,9 @@ class Variation extends Model
     {
         return $this->hasMany(GeneratedImage::class);
     }
+
+    public function publishedPosts()
+    {
+        return $this->hasMany(PublishedPost::class);
+    }
 }

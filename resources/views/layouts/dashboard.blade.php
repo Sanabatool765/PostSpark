@@ -51,6 +51,12 @@
                         </div>
                     @endif
 
+                    @if (session('error'))
+                        <div class="mb-6 p-3 bg-red-50 border border-red-200 rounded-xl">
+                            <p class="text-red-600 text-sm">{{ session('error') }}</p>
+                        </div>
+                    @endif
+
                     {{ $slot }}
                 </main>
             </div>
