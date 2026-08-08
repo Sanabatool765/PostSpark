@@ -11,6 +11,7 @@
                 </a>
             @endforeach
         </div>
+        <p class="text-xs text-gray-400 mt-3">Connecting Facebook also detects and connects any Instagram Business account linked to your Page(s) — no separate Instagram connection needed.</p>
     </x-ps.card>
 
     <x-ps.card>

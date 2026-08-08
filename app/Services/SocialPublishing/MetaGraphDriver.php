@@ -17,13 +17,21 @@ use Illuminate\Support\Facades\Storage;
  * Real Meta Graph API integration (Facebook Pages + Instagram Business
  * accounts, both authorized through the same Facebook Login OAuth dialog).
  *
- * Known, deliberate scope limits (see docs/social-publishing.md for detail):
- * - Connects the *first* Page returned by /me/accounts. Supporting "pick
- *   which Page" would need PublishProviderInterface::handleCallback() to
- *   return a list instead of one account, which is out of scope here.
- * - Instagram has no text-only post in the Graph API - publish() throws a
- *   clear SocialPublishingException rather than a confusing API error if
- *   no image is provided for an Instagram account.
+ * One "Connect Facebook" authorization detects and connects *every* Page the
+ * user manages, plus each Page's linked Instagram Business account where one
+ * exists - handleCallback() returns a list, not a single account, precisely
+ * to support this. There is no separate "Connect Instagram" entry point:
+ * requesting the combined scope set up front and detecting both from one
+ * OAuth grant means there's nothing a second, Instagram-specific connect
+ * flow would add. Choosing *which* connected Page/Instagram account to post
+ * to happens at publish time (the existing account picker), not at connect
+ * time - reuses already-built, already-tested UI instead of adding a
+ * dedicated "choose a Page" screen.
+ *
+ * Known, deliberate limit (see docs/social-publishing.md): Instagram has no
+ * text-only post in the Graph API - publish() throws a clear
+ * SocialPublishingException rather than a confusing API error if no image is
+ * provided for an Instagram account.
  */
 class MetaGraphDriver implements PublishProviderInterface
 {
@@ -31,18 +39,10 @@ class MetaGraphDriver implements PublishProviderInterface
 
     private const GRAPH_BASE_URL = 'https://graph.facebook.com';
 
-    /**
-     * @param  string  $platform  'facebook' | 'instagram' - which target this
-     *                            instance is authorizing/connecting for. Not
-     *                            part of PublishProviderInterface; PublishManager
-     *                            passes it at construction time since Meta's
-     *                            OAuth/account-lookup differs by platform even
-     *                            though both share one driver class.
-     */
-    public function __construct(
-        private array $config,
-        private string $platform,
-    ) {
+    private const SCOPES = 'pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,business_management';
+
+    public function __construct(private array $config)
+    {
     }
 
     public function getAuthorizationUrl(string $redirectUri, string $state): string
@@ -54,7 +54,7 @@ class MetaGraphDriver implements PublishProviderInterface
             'redirect_uri' => $redirectUri,
             'state' => $state,
             'response_type' => 'code',
-            'scope' => $this->scopesFor($this->platform),
+            'scope' => self::SCOPES,
         ]);
     }
 
@@ -70,11 +70,17 @@ class MetaGraphDriver implements PublishProviderInterface
             throw new SocialPublishingException('No Facebook Pages are available on this account. Publishing requires managing at least one Page.');
         }
 
-        $page = $pages[0];
+        $accounts = [];
 
-        return $this->platform === 'instagram'
-            ? $this->buildInstagramAccountResult($page)
-            : $this->buildFacebookAccountResult($page);
+        foreach ($pages as $page) {
+            $accounts[] = $this->buildFacebookAccountResult($page);
+
+            if ($instagramAccount = $this->tryBuildInstagramAccountResult($page)) {
+                $accounts[] = $instagramAccount;
+            }
+        }
+
+        return $accounts;
     }
 
     public function publish(SocialAccount $account, string $caption, ?string $imagePath = null): array
@@ -153,23 +159,38 @@ class MetaGraphDriver implements PublishProviderInterface
         ];
     }
 
-    private function buildInstagramAccountResult(MetaPageAccount $page): array
+    /**
+     * Returns null (rather than throwing) whenever this Page doesn't yield a
+     * usable Instagram account - no linked account, *or* the lookup itself
+     * failed. This is now an automatic bonus detection alongside every
+     * Facebook Page, not an explicit user request, so neither case should
+     * abort connecting the Facebook Page (or the rest of the user's Pages).
+     */
+    private function tryBuildInstagramAccountResult(MetaPageAccount $page): ?array
     {
-        $response = $this->request('GET', "/{$page->id}", [
-            'fields' => 'instagram_business_account',
-            'access_token' => $page->accessToken,
-        ]);
+        try {
+            $response = $this->request('GET', "/{$page->id}", [
+                'fields' => 'instagram_business_account',
+                'access_token' => $page->accessToken,
+            ]);
+        } catch (SocialPublishingException) {
+            return null;
+        }
 
         $igAccountId = $response->json('instagram_business_account.id');
 
         if (! $igAccountId) {
-            throw new SocialPublishingException("The Facebook Page \"{$page->name}\" has no linked Instagram Business account. Link one in Meta Business Suite, then reconnect.");
+            return null;
         }
 
-        $igDetails = $this->request('GET', "/{$igAccountId}", [
-            'fields' => 'username',
-            'access_token' => $page->accessToken,
-        ]);
+        try {
+            $igDetails = $this->request('GET', "/{$igAccountId}", [
+                'fields' => 'username',
+                'access_token' => $page->accessToken,
+            ]);
+        } catch (SocialPublishingException) {
+            return null;
+        }
 
         return [
             'platform' => 'instagram',
@@ -307,13 +328,6 @@ class MetaGraphDriver implements PublishProviderInterface
     private function graphVersion(): string
     {
         return $this->config['graph_version'] ?? 'v21.0';
-    }
-
-    private function scopesFor(string $platform): string
-    {
-        return $platform === 'instagram'
-            ? 'instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,business_management'
-            : 'pages_show_list,pages_read_engagement,pages_manage_posts';
     }
 
     private function assertConfigured(): void

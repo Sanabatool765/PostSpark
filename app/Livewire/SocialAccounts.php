@@ -14,9 +14,11 @@ use Livewire\Component;
 #[Title('Social Accounts')]
 class SocialAccounts extends Component
 {
+    // No separate "Connect Instagram" entry - one Facebook connect detects
+    // every Page the user manages plus each Page's linked Instagram Business
+    // account automatically (see MetaGraphDriver::handleCallback()).
     public array $connectablePlatforms = [
         'facebook' => 'Facebook',
-        'instagram' => 'Instagram',
         'linkedin' => 'LinkedIn',
         'x' => 'X',
     ];

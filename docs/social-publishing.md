@@ -28,17 +28,19 @@ Get these from [developers.facebook.com](https://developers.facebook.com) → yo
 
 ### OAuth flow
 
-1. User clicks "Connect Facebook" or "Connect Instagram" → `GET /social/{platform}/redirect` (`SocialAccountController::redirect`).
-2. A random `state` value is generated and stashed in the session, then the browser is redirected to `MetaGraphDriver::getAuthorizationUrl()`'s URL — Facebook's OAuth dialog (`facebook.com/{version}/dialog/oauth`).
-3. User approves → Facebook redirects back to `GET /social/{platform}/callback?code=...&state=...` (`SocialAccountController::callback`).
+There is only **one** connect entry point — "Connect Facebook" — not a separate one for Instagram. One authorization detects and connects every destination it can:
+
+1. User clicks "Connect Facebook" → `GET /social/facebook/redirect` (`SocialAccountController::redirect`).
+2. A random `state` value is generated and stashed in the session, then the browser is redirected to `MetaGraphDriver::getAuthorizationUrl()`'s URL — Facebook's OAuth dialog (`facebook.com/{version}/dialog/oauth`), requesting the **combined** Facebook + Instagram scope set up front (see below) so nothing further needs re-authorizing later.
+3. User approves → Facebook redirects back to `GET /social/facebook/callback?code=...&state=...` (`SocialAccountController::callback`).
 4. The controller verifies `state` matches what's in the session (CSRF protection for the OAuth flow itself) before calling `SocialAccountConnectionService::connect()`, which calls `MetaGraphDriver::handleCallback()`.
 5. `handleCallback()` does three more HTTP round-trips, all server-to-server:
    - Exchange the authorization `code` for a **short-lived** user access token (~1 hour).
    - Exchange the short-lived token for a **long-lived** user access token (~60 days) via `grant_type=fb_exchange_token`.
-   - Call `/me/accounts` with the long-lived token to list every Facebook Page the user manages, each with its own **Page access token**.
-6. **Known scope limit**: the driver connects the *first* Page returned. `PublishProviderInterface::handleCallback()` returns one account, not a list — supporting "pick which Page" would need an interface change. If you need this, the natural place to add it is a page-selection step between steps 5 and 6, returning to the callback route with the chosen page ID.
-7. For Instagram specifically: after resolving the Page, the driver reads that Page's `instagram_business_account` field to find the linked Instagram Business account, then fetches its `username`. If no Instagram account is linked to the Page, `handleCallback()` throws a clear `SocialPublishingException` telling the user to link one in Meta Business Suite first.
-8. The resulting `SocialAccount` row is created via `SocialAccountRepository::createOrUpdateFromCallback()`.
+   - Call `/me/accounts` with the long-lived token to list **every** Facebook Page the user manages, each with its own **Page access token**.
+6. For **every** Page returned, `handleCallback()` builds a Facebook `SocialAccount` entry, then also checks that Page's `instagram_business_account` field — if a linked Instagram Business account exists, it fetches its `username` and adds an Instagram entry too. A Page with no linked Instagram account just contributes its Facebook entry; that's not an error. A transient failure checking one Page's Instagram link doesn't abort the rest (see `tryBuildInstagramAccountResult()` — catches and returns `null` rather than propagating).
+7. `PublishProviderInterface::handleCallback()` returns a **list**, not a single account, precisely to support this — one OAuth grant can resolve several connectable destinations (Facebook Page + its Instagram account, and again for each additional Page). `SocialAccountConnectionService::connect()` creates a `SocialAccount` row for each entry in that list via `SocialAccountRepository::createOrUpdateFromCallback()`.
+8. **Choosing which connected account to actually post to happens at publish time** (the existing multi-select account picker on each caption card), not at connect time — there's no dedicated "pick a Page" screen. This reuses already-built, already-tested UI instead of adding a new one.
 
 ### Required permissions / scopes
 
@@ -51,7 +53,7 @@ Get these from [developers.facebook.com](https://developers.facebook.com) → yo
 | `instagram_content_publish` | Publish to Instagram (Instagram connections only) |
 | `business_management` | Required to resolve the Page↔Instagram Business account link (Instagram connections only) |
 
-Facebook-only connections request the first three. Instagram connections request all six (see `MetaGraphDriver::scopesFor()`).
+All six are requested together on every connect, since one "Connect Facebook" authorization needs to be able to detect linked Instagram accounts too — see `MetaGraphDriver::SCOPES`.
 
 **Note**: `pages_manage_posts` and `instagram_content_publish` require **App Review** from Meta before they work for anyone other than your app's own test users/admins. Until reviewed, connecting accounts works for developers added to the app in Meta's dashboard; publishing for real end users requires passing review.
 
@@ -108,7 +110,7 @@ Get these from [linkedin.com/developers/apps](https://www.linkedin.com/developer
 4. `handleCallback()`:
    - `POST /oauth/v2/accessToken` (form-encoded, not JSON) to exchange the code for an access token — and a refresh token, *if* this app has that product approved (see "Refresh token strategy").
    - `GET /v2/userinfo` (the OpenID Connect endpoint) to get the member's identity. LinkedIn's older `/v2/me` profile endpoint is being phased out in favor of this OpenID Connect flow, so this driver uses `/userinfo` from the start rather than something already being deprecated.
-5. **Known scope limit**: connects the member's own personal profile only, via `urn:li:person:{sub}`. Posting as an **Organization** (company) Page needs `r_organization_social`/`w_organization_social` scopes and a page-selection step — same interface-shape limitation as Meta's Page selection, out of scope here.
+5. **Known scope limit**: connects the member's own personal profile only, via `urn:li:person:{sub}`. Posting as an **Organization** (company) Page needs `r_organization_social`/`w_organization_social` scopes and a page-selection step. `PublishProviderInterface::handleCallback()` returning a list (added to support Meta's multi-Page/Instagram detection) means the interface itself no longer blocks this — `LinkedInDriver::handleCallback()` would just need to also fetch and return the user's administered Organization Pages the same way `MetaGraphDriver` does for Facebook Pages. Not implemented yet, but no longer an interface-level limitation.
 
 ### Required permissions / scopes
 

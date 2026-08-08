@@ -83,11 +83,15 @@ test('handleCallback exchanges the code (with the stashed verifier) and connects
     $driver = new TwitterDriver(twitterConfig());
     $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect($result['platform'])->toBe('x');
-    expect($result['external_account_id'])->toBe('user-999');
-    expect($result['account_name'])->toBe('@postspark_demo');
-    expect($result['access_token'])->toBe('a-twitter-token');
-    expect($result['refresh_token'])->toBe('a-twitter-refresh-token');
+    // A single-item list - X's callback only ever resolves one identity -
+    // but the contract always returns a list (Meta's can resolve several
+    // from one callback).
+    expect($result)->toHaveCount(1);
+    expect($result[0]['platform'])->toBe('x');
+    expect($result[0]['external_account_id'])->toBe('user-999');
+    expect($result[0]['account_name'])->toBe('@postspark_demo');
+    expect($result[0]['access_token'])->toBe('a-twitter-token');
+    expect($result[0]['refresh_token'])->toBe('a-twitter-refresh-token');
 
     Http::assertSent(fn ($request) => str_contains($request->url(), '/oauth2/token')
         && $request['code_verifier'] === 'stashed-verifier');

@@ -9,9 +9,11 @@
         outOfCredits: false,
 
         publishing: false,
-        selectedAccount: '{{ $accounts->first()?->id ?? '' }}',
-        publishedUrl: null,
-        publishError: '',
+        // Multi-select, not single - publishing to Facebook *and* Instagram
+        // (or any combination of connected accounts) in one action means the
+        // picker has to allow more than one at a time.
+        selectedAccounts: @js($accounts->count() === 1 ? [(string) $accounts->first()->id] : []),
+        publishResults: [],
 
         selectedImage() {
             return this.images.find(img => img.id === this.selectedImageId) || null;
@@ -19,6 +21,13 @@
 
         selectImage(id) {
             this.selectedImageId = (this.selectedImageId === id) ? null : id;
+        },
+
+        toggleAccount(id) {
+            id = String(id);
+            this.selectedAccounts = this.selectedAccounts.includes(id)
+                ? this.selectedAccounts.filter(a => a !== id)
+                : [...this.selectedAccounts, id];
         },
 
         async generateImage() {
@@ -74,43 +83,55 @@
             }
         },
 
+        async publishToOne(accountId) {
+            const response = await fetch('/api/variations/{{ $variationId }}/publish', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
+                },
+                body: JSON.stringify({
+                    social_account_id: accountId,
+                    generated_image_id: this.selectedImageId,
+                    caption: @js($postText),
+                    hashtags: @js($hashtags),
+                }),
+            });
+
+            const data = await response.json();
+
+            return { ok: response.ok, data };
+        },
+
+        // Fires one publish request per selected account (Facebook + Instagram
+        // both checked = two requests) rather than reshaping the publish
+        // endpoint itself, which stays one-account-per-call and already tested.
         async publish() {
-            if (! this.selectedAccount) return;
+            if (! this.selectedAccounts.length) return;
 
             this.publishing = true;
-            this.publishError = '';
-            this.publishedUrl = null;
+            this.publishResults = [];
 
-            try {
-                const response = await fetch('/api/variations/{{ $variationId }}/publish', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
-                    },
-                    body: JSON.stringify({
-                        social_account_id: this.selectedAccount,
-                        generated_image_id: this.selectedImageId,
-                        caption: @js($postText),
-                        hashtags: @js($hashtags),
-                    }),
-                });
+            const accountNames = @js($accounts->mapWithKeys(fn ($a) => [(string) $a->id => "{$a->account_name} (" . ucfirst($a->platform) . ')'])->all());
 
-                const data = await response.json();
-
-                if (! response.ok) {
-                    this.publishError = data.message || 'Something went wrong.';
-                    return;
+            const outcomes = await Promise.all(this.selectedAccounts.map(async (accountId) => {
+                try {
+                    const { ok, data } = await this.publishToOne(accountId);
+                    return {
+                        accountName: accountNames[accountId] || accountId,
+                        success: ok,
+                        message: ok ? null : (data.message || 'Something went wrong.'),
+                        url: ok ? data.external_post_url : null,
+                    };
+                } catch (e) {
+                    return { accountName: accountNames[accountId] || accountId, success: false, message: 'Network error.', url: null };
                 }
+            }));
 
-                this.publishedUrl = data.external_post_url;
-            } catch (e) {
-                this.publishError = 'Network error. Please try again.';
-            } finally {
-                this.publishing = false;
-            }
+            this.publishResults = outcomes;
+            this.publishing = false;
         },
     }"
     class="mt-3 pt-3 border-t border-gray-100 space-y-3"
@@ -169,25 +190,35 @@
                 Connect an account to publish
             </a>
         @else
-            <div class="flex items-center gap-2 flex-wrap">
-                <select x-model="selectedAccount" class="text-sm rounded-lg border-gray-200 shadow-sm py-1">
-                    @foreach ($accounts as $account)
-                        <option value="{{ $account->id }}">{{ $account->account_name }} ({{ ucfirst($account->platform) }})</option>
-                    @endforeach
-                </select>
-
-                <button x-on:click="publish()" type="button" :disabled="publishing"
-                    class="text-sm px-4 py-1 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">
-                    <span x-show="!publishing">📤 Publish</span>
-                    <span x-show="publishing">Publishing…</span>
-                </button>
+            <div class="flex flex-col gap-1.5 mb-2">
+                @foreach ($accounts as $account)
+                    <label class="flex items-center gap-2 text-sm text-gray-700">
+                        <input type="checkbox" value="{{ $account->id }}"
+                            x-on:change="toggleAccount('{{ $account->id }}')"
+                            :checked="selectedAccounts.includes('{{ $account->id }}')"
+                            class="rounded border-gray-300 text-red-600 focus:ring-red-500">
+                        {{ $account->account_name }} ({{ ucfirst($account->platform) }})
+                    </label>
+                @endforeach
             </div>
 
-            <p x-show="publishedUrl" x-cloak class="text-xs text-green-600 mt-1">
-                ✓ Published — <a :href="publishedUrl" target="_blank" class="underline">view post</a>
-            </p>
+            <button x-on:click="publish()" type="button" :disabled="publishing || !selectedAccounts.length"
+                class="text-sm px-4 py-1 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">
+                <span x-show="!publishing">📤 Publish<template x-if="selectedAccounts.length > 1"><span> to <span x-text="selectedAccounts.length"></span> accounts</span></template></span>
+                <span x-show="publishing">Publishing…</span>
+            </button>
 
-            <p x-show="publishError" x-cloak x-text="publishError" class="text-xs text-red-600 mt-1"></p>
+            <template x-for="result in publishResults" :key="result.accountName">
+                <p class="text-xs mt-1" :class="result.success ? 'text-green-600' : 'text-red-600'">
+                    <span x-text="result.accountName"></span>:
+                    <template x-if="result.success">
+                        <span>✓ Published<template x-if="result.url"> — <a :href="result.url" target="_blank" class="underline">view post</a></template></span>
+                    </template>
+                    <template x-if="!result.success">
+                        <span x-text="result.message"></span>
+                    </template>
+                </p>
+            </template>
         @endif
     </div>
 </div>

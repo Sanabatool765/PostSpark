@@ -33,10 +33,10 @@ class PublishManager
         $config = config("social_publishing.providers.{$provider}", []);
 
         return match ($provider) {
-            // Meta's OAuth/account-lookup differs by platform (Facebook Page
-            // vs. linked Instagram Business account) even though both share
-            // one driver class - see MetaGraphDriver's constructor docblock.
-            'meta' => new MetaGraphDriver($config, $platform),
+            // MetaGraphDriver doesn't need $platform - one connect flow
+            // detects both Facebook Pages and their linked Instagram
+            // accounts regardless of which "platform" route triggered it.
+            'meta' => new MetaGraphDriver($config),
             'linkedin' => new LinkedInDriver($config),
             'x' => new TwitterDriver($config),
         };

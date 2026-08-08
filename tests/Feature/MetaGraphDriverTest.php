@@ -42,6 +42,14 @@ function fakeMetaGraphResponses(array $overrides = []): void
             ]]);
         }
 
+        // Every Page now gets an automatic Instagram-link check as part of
+        // handleCallback() - default to "no linked account" so tests that
+        // aren't specifically about Instagram detection don't need to know
+        // this call happens at all.
+        if (str_contains($url, 'fields=instagram_business_account')) {
+            return Http::response(['instagram_business_account' => null]);
+        }
+
         return Http::response(['error' => ['message' => 'Unhandled fake endpoint: '.$url]], 404);
     });
 }
@@ -49,7 +57,7 @@ function fakeMetaGraphResponses(array $overrides = []): void
 // ── Configuration ────────────────────────────────────────────────────────
 
 test('throws ConfigurationException when app credentials are missing', function () {
-    $driver = new MetaGraphDriver(['client_id' => null, 'client_secret' => null, 'graph_version' => 'v21.0', 'timeout' => 10], 'facebook');
+    $driver = new MetaGraphDriver(['client_id' => null, 'client_secret' => null, 'graph_version' => 'v21.0', 'timeout' => 10]);
 
     expect(fn () => $driver->getAuthorizationUrl('https://app.test/callback', 'state'))
         ->toThrow(ConfigurationException::class);
@@ -61,8 +69,10 @@ test('ConfigurationException is a SocialPublishingException, so existing catch b
 
 // ── Authorization URL ────────────────────────────────────────────────────
 
-test('builds a Facebook authorization URL with Page-management scopes', function () {
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+test('builds an authorization URL requesting both Facebook Page and Instagram scopes together', function () {
+    // One "Connect Facebook" click needs to unlock Instagram detection too -
+    // there's no separate Instagram authorization request to make later.
+    $driver = new MetaGraphDriver(metaConfig());
 
     $url = $driver->getAuthorizationUrl('https://app.test/callback', 'the-state');
 
@@ -70,67 +80,93 @@ test('builds a Facebook authorization URL with Page-management scopes', function
     expect($url)->toContain('client_id=test-app-id');
     expect($url)->toContain('state=the-state');
     expect($url)->toContain('pages_manage_posts');
-    expect($url)->not->toContain('instagram_content_publish');
-});
-
-test('builds an Instagram authorization URL with Instagram-specific scopes', function () {
-    $driver = new MetaGraphDriver(metaConfig(), 'instagram');
-
-    $url = $driver->getAuthorizationUrl('https://app.test/callback', 'the-state');
-
     expect($url)->toContain('instagram_content_publish');
     expect($url)->toContain('instagram_basic');
 });
 
 // ── Callback / account connection ───────────────────────────────────────
 
-test('handleCallback connects the first available Facebook Page', function () {
+test('handleCallback connects a Facebook Page with no linked Instagram account as a single-item list', function () {
     fakeMetaGraphResponses();
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
     $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect($result['platform'])->toBe('facebook');
-    expect($result['external_account_id'])->toBe('page-123');
-    expect($result['account_name'])->toBe('My Test Page');
-    expect($result['access_token'])->toBe('page-token-abc');
-    expect($result['refresh_token'])->toBeNull();
+    expect($result)->toHaveCount(1);
+    expect($result[0]['platform'])->toBe('facebook');
+    expect($result[0]['external_account_id'])->toBe('page-123');
+    expect($result[0]['account_name'])->toBe('My Test Page');
+    expect($result[0]['access_token'])->toBe('page-token-abc');
+    expect($result[0]['refresh_token'])->toBeNull();
 });
 
 test('handleCallback throws when the account manages no Facebook Pages', function () {
     fakeMetaGraphResponses(['/me/accounts' => Http::response(['data' => []])]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
 
     expect(fn () => $driver->handleCallback('auth-code', 'https://app.test/callback'))
         ->toThrow(SocialPublishingException::class);
 });
 
-test('handleCallback connects the Instagram Business account linked to the first Page', function () {
+test('handleCallback connects both the Facebook Page and its linked Instagram Business account from one call', function () {
     fakeMetaGraphResponses([
         '/page-123?' => Http::response(['instagram_business_account' => ['id' => 'ig-456']]),
         '/ig-456?' => Http::response(['username' => 'my_test_page']),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'instagram');
+    $driver = new MetaGraphDriver(metaConfig());
     $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect($result['platform'])->toBe('instagram');
-    expect($result['external_account_id'])->toBe('ig-456');
-    expect($result['account_name'])->toBe('@my_test_page');
+    expect($result)->toHaveCount(2);
+    expect($result[0]['platform'])->toBe('facebook');
+    expect($result[1]['platform'])->toBe('instagram');
+    expect($result[1]['external_account_id'])->toBe('ig-456');
+    expect($result[1]['account_name'])->toBe('@my_test_page');
     // Instagram publishing uses the linked Page's token, not a separate one.
-    expect($result['access_token'])->toBe('page-token-abc');
+    expect($result[1]['access_token'])->toBe('page-token-abc');
 });
 
-test('handleCallback throws a clear error when the Page has no linked Instagram Business account', function () {
+test('handleCallback connects the Facebook Page alone (no error) when it has no linked Instagram account', function () {
     fakeMetaGraphResponses([
         '/page-123?' => Http::response(['instagram_business_account' => null]),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'instagram');
+    $driver = new MetaGraphDriver(metaConfig());
+    $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect(fn () => $driver->handleCallback('auth-code', 'https://app.test/callback'))
-        ->toThrow(SocialPublishingException::class, 'no linked Instagram Business account');
+    expect($result)->toHaveCount(1);
+    expect($result[0]['platform'])->toBe('facebook');
+});
+
+test('handleCallback connects every Page the user manages, each with its own Instagram check', function () {
+    fakeMetaGraphResponses([
+        '/me/accounts' => Http::response(['data' => [
+            ['id' => 'page-123', 'name' => 'Page One', 'access_token' => 'token-one'],
+            ['id' => 'page-999', 'name' => 'Page Two', 'access_token' => 'token-two'],
+        ]]),
+        '/page-123?' => Http::response(['instagram_business_account' => ['id' => 'ig-456']]),
+        '/ig-456?' => Http::response(['username' => 'page_one_ig']),
+        '/page-999?' => Http::response(['instagram_business_account' => null]),
+    ]);
+
+    $driver = new MetaGraphDriver(metaConfig());
+    $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
+
+    expect($result)->toHaveCount(3); // Page One + its Instagram + Page Two (no linked Instagram)
+    expect(collect($result)->pluck('external_account_id')->all())->toBe(['page-123', 'ig-456', 'page-999']);
+});
+
+test('a failure checking one Page\'s Instagram link does not abort connecting the Facebook Page itself', function () {
+    fakeMetaGraphResponses([
+        '/page-123?' => Http::response(['error' => ['message' => 'Something went wrong', 'code' => 100]], 400),
+    ]);
+
+    $driver = new MetaGraphDriver(metaConfig());
+    $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
+
+    expect($result)->toHaveCount(1);
+    expect($result[0]['platform'])->toBe('facebook');
 });
 
 // ── Publishing: Facebook ─────────────────────────────────────────────────
@@ -140,7 +176,7 @@ test('publishes a text-only post to the Facebook feed endpoint when no image is 
         '*/page-123/feed' => Http::response(['id' => 'page-123_987']),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'facebook', 'external_account_id' => 'page-123', 'access_token' => 'page-token-abc']);
 
     $result = $driver->publish($account, 'Hello from PostSpark');
@@ -160,7 +196,7 @@ test('publishes to the Facebook photos endpoint with the image\'s public URL whe
         '*/page-123/photos' => Http::response(['id' => 'photo-1', 'post_id' => 'page-123_555']),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'facebook', 'external_account_id' => 'page-123', 'access_token' => 'page-token-abc']);
 
     $result = $driver->publish($account, 'Check out this image', 'generated-images/test.jpg');
@@ -175,7 +211,7 @@ test('publishes to the Facebook photos endpoint with the image\'s public URL whe
 // ── Publishing: Instagram ────────────────────────────────────────────────
 
 test('Instagram publish requires an image and throws a clear error otherwise', function () {
-    $driver = new MetaGraphDriver(metaConfig(), 'instagram');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'instagram', 'external_account_id' => 'ig-456', 'access_token' => 'page-token-abc']);
 
     expect(fn () => $driver->publish($account, 'No image here'))
@@ -191,7 +227,7 @@ test('Instagram publish creates a media container then publishes it', function (
         '*/ig-456/media_publish' => Http::response(['id' => 'ig-post-1']),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'instagram');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'instagram', 'external_account_id' => 'ig-456', 'access_token' => 'page-token-abc']);
 
     $result = $driver->publish($account, 'A nice photo', 'generated-images/test.jpg');
@@ -212,7 +248,7 @@ test('surfaces the Graph API\'s own error message on failure', function () {
         '*/page-123/feed' => Http::response(['error' => ['message' => 'Invalid OAuth access token.', 'code' => 190]], 400),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'facebook', 'external_account_id' => 'page-123', 'access_token' => 'bad-token']);
 
     expect(fn () => $driver->publish($account, 'test'))
@@ -226,7 +262,7 @@ test('retries once on a transient (rate-limit) error and succeeds on the second 
             ->push(['id' => 'page-123_999']),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'facebook', 'external_account_id' => 'page-123', 'access_token' => 'page-token-abc']);
 
     $result = $driver->publish($account, 'test');
@@ -239,7 +275,7 @@ test('does not retry a non-transient error - fails immediately', function () {
         '*/page-123/feed' => Http::response(['error' => ['message' => 'Invalid parameter', 'code' => 100]], 400),
     ]);
 
-    $driver = new MetaGraphDriver(metaConfig(), 'facebook');
+    $driver = new MetaGraphDriver(metaConfig());
     $account = new SocialAccount(['platform' => 'facebook', 'external_account_id' => 'page-123', 'access_token' => 'page-token-abc']);
 
     expect(fn () => $driver->publish($account, 'test'))->toThrow(SocialPublishingException::class);

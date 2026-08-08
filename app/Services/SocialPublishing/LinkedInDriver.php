@@ -58,14 +58,17 @@ class LinkedInDriver implements PublishProviderInterface
         $token = $this->exchangeCodeForToken($code, $redirectUri);
         $profile = $this->fetchProfile($token->accessToken);
 
-        return [
+        // A single-element list - LinkedIn's callback only ever resolves one
+        // identity - but PublishProviderInterface::handleCallback() always
+        // returns a list, since Meta's callback can resolve several at once.
+        return [[
             'platform' => 'linkedin',
             'external_account_id' => $profile->memberId,
             'account_name' => $profile->name,
             'access_token' => $token->accessToken,
             'refresh_token' => $token->refreshToken,
             'token_expires_at' => $token->expiresAt,
-        ];
+        ]];
     }
 
     public function publish(SocialAccount $account, string $caption, ?string $imagePath = null): array

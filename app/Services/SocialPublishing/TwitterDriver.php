@@ -82,14 +82,17 @@ class TwitterDriver implements PublishProviderInterface
         $token = $this->exchangeCodeForToken($code, $redirectUri, $verifier);
         $user = $this->fetchUser($token->accessToken);
 
-        return [
+        // A single-element list - X's callback only ever resolves one
+        // identity - but PublishProviderInterface::handleCallback() always
+        // returns a list, since Meta's callback can resolve several at once.
+        return [[
             'platform' => 'x',
             'external_account_id' => $user->id,
             'account_name' => '@'.$user->username,
             'access_token' => $token->accessToken,
             'refresh_token' => $token->refreshToken,
             'token_expires_at' => $token->expiresAt,
-        ];
+        ]];
     }
 
     public function publish(SocialAccount $account, string $caption, ?string $imagePath = null): array

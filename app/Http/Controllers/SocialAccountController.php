@@ -48,7 +48,7 @@ class SocialAccountController extends Controller
         $teamId = $creditSource instanceof \App\Models\Team ? $creditSource->id : null;
 
         try {
-            $service->connect(
+            $connected = $service->connect(
                 $user->id,
                 $teamId,
                 $platform,
@@ -65,6 +65,8 @@ class SocialAccountController extends Controller
             return redirect()->route('social-accounts')->with('error', "Couldn't connect your {$platform} account. Please try again.");
         }
 
-        return redirect()->route('social-accounts')->with('status', ucfirst($platform).' account connected.');
+        $names = $connected->map(fn ($account) => "{$account->account_name} (".ucfirst($account->platform).')')->implode(', ');
+
+        return redirect()->route('social-accounts')->with('status', "Connected: {$names}.");
     }
 }

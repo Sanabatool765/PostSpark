@@ -14,16 +14,21 @@ interface PublishProviderInterface
 
     /**
      * Exchange the OAuth callback's authorization code for tokens, and fetch
-     * enough account identity to create a SocialAccount row.
+     * enough account identity to create one or more SocialAccount rows.
      *
-     * @return array{
+     * A list, not a single account, because one OAuth grant can legitimately
+     * unlock several publishable destinations at once - e.g. Meta's callback
+     * can return a Facebook Page *and* its linked Instagram Business account
+     * from the same authorization.
+     *
+     * @return list<array{
      *     platform: string,
      *     external_account_id: string,
      *     account_name: string,
      *     access_token: string,
      *     refresh_token: ?string,
      *     token_expires_at: ?\Illuminate\Support\Carbon,
-     * }
+     * }>
      *
      * @throws \App\Exceptions\SocialPublishingException
      */

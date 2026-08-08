@@ -55,11 +55,15 @@ test('handleCallback connects the member\'s profile via the OpenID Connect useri
     $driver = new LinkedInDriver(linkedInConfig());
     $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect($result['platform'])->toBe('linkedin');
-    expect($result['external_account_id'])->toBe('member-abc123');
-    expect($result['account_name'])->toBe('Jane Marketer');
-    expect($result['access_token'])->toBe('a-linkedin-token');
-    expect($result['token_expires_at'])->not->toBeNull();
+    // A single-item list - LinkedIn's callback only ever resolves one
+    // identity - but the contract always returns a list (Meta's can resolve
+    // several from one callback).
+    expect($result)->toHaveCount(1);
+    expect($result[0]['platform'])->toBe('linkedin');
+    expect($result[0]['external_account_id'])->toBe('member-abc123');
+    expect($result[0]['account_name'])->toBe('Jane Marketer');
+    expect($result[0]['access_token'])->toBe('a-linkedin-token');
+    expect($result[0]['token_expires_at'])->not->toBeNull();
 });
 
 test('handleCallback captures a refresh_token when LinkedIn issues one', function () {
@@ -75,7 +79,7 @@ test('handleCallback captures a refresh_token when LinkedIn issues one', functio
     $driver = new LinkedInDriver(linkedInConfig());
     $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect($result['refresh_token'])->toBe('a-refresh-token');
+    expect($result[0]['refresh_token'])->toBe('a-refresh-token');
 });
 
 test('handleCallback leaves refresh_token null when LinkedIn does not issue one (no Programmatic Refresh Tokens approval)', function () {
@@ -87,7 +91,7 @@ test('handleCallback leaves refresh_token null when LinkedIn does not issue one 
     $driver = new LinkedInDriver(linkedInConfig());
     $result = $driver->handleCallback('auth-code', 'https://app.test/callback');
 
-    expect($result['refresh_token'])->toBeNull();
+    expect($result[0]['refresh_token'])->toBeNull();
 });
 
 // ── Publishing: text-only ────────────────────────────────────────────────

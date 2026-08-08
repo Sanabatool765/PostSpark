@@ -4,6 +4,7 @@ namespace App\Services\SocialPublishing;
 
 use App\Models\SocialAccount;
 use App\Repositories\SocialAccountRepository;
+use Illuminate\Support\Collection;
 
 class SocialAccountConnectionService
 {
@@ -22,14 +23,23 @@ class SocialAccountConnectionService
     }
 
     /**
+     * A single OAuth grant can resolve more than one connectable account
+     * (Meta: a Facebook Page plus its linked Instagram Business account) -
+     * every one of them gets its own SocialAccount row here. Which one to
+     * actually publish to is chosen later, at publish time.
+     *
+     * @return Collection<int, SocialAccount>
+     *
      * @throws \App\Exceptions\SocialPublishingException
      */
-    public function connect(int $userId, ?int $teamId, string $platform, string $code, string $redirectUri): SocialAccount
+    public function connect(int $userId, ?int $teamId, string $platform, string $code, string $redirectUri): Collection
     {
-        $data = $this->manager->driver($platform)->handleCallback($code, $redirectUri);
+        $results = $this->manager->driver($platform)->handleCallback($code, $redirectUri);
         $provider = $this->manager->providerFor($platform);
 
-        return $this->accounts->createOrUpdateFromCallback($userId, $teamId, $provider, $data);
+        return collect($results)->map(
+            fn (array $data) => $this->accounts->createOrUpdateFromCallback($userId, $teamId, $provider, $data)
+        );
     }
 
     public function disconnect(SocialAccount $account): void
