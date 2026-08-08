@@ -33,14 +33,6 @@
             Generator
         </a>
 
-        <a href="{{ route('image-generator') }}" wire:navigate
-           class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition {{ request()->routeIs('image-generator') ? 'bg-red-50 text-red-600' : 'text-gray-600 hover:bg-gray-50' }}">
-            <svg class="size-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3 8.25V18a2.25 2.25 0 002.25 2.25h13.5A2.25 2.25 0 0021 18V8.25m-18 0V6a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 6v2.25m-18 0h18M8.25 6.75h.008v.008H8.25V6.75z" />
-            </svg>
-            Image Generator
-        </a>
-
         <a href="{{ route('history') }}" wire:navigate
            class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition {{ request()->routeIs('history') ? 'bg-red-50 text-red-600' : 'text-gray-600 hover:bg-gray-50' }}">
             <svg class="size-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7">

@@ -12,4 +12,9 @@ class Variation extends Model
     {
         return $this->belongsTo(Generation::class);
     }
+
+    public function generatedImages()
+    {
+        return $this->hasMany(GeneratedImage::class);
+    }
 }

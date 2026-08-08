@@ -339,7 +339,7 @@ class Generator extends Component
         // caps a normal run at 120s).
         Generation::reapStale(minutes: 3);
 
-        $generations = Generation::where('batch_id', $this->batchId)->with('variations')->get();
+        $generations = Generation::where('batch_id', $this->batchId)->with('variations.generatedImages')->get();
 
         if ($generations->isEmpty()) {
             return;
@@ -358,9 +358,15 @@ class Generator extends Component
                 'generation_id' => $g->id,
                 'status' => $g->status,
                 'variations' => $g->variations->map(fn ($v) => [
+                    'id' => $v->id,
                     'post_text' => $v->post_text,
                     'hashtags' => $v->hashtags,
                     'character_count' => $v->character_count,
+                    'images' => $v->generatedImages
+                        ->where('status', 'completed')
+                        ->map(fn ($img) => ['id' => $img->id, 'url' => $img->image_url])
+                        ->values()
+                        ->toArray(),
                 ])->toArray(),
             ];
         }
@@ -496,15 +502,21 @@ class Generator extends Component
                 // 'failed' by the time we read it back below.
                 GeneratePostsJob::dispatch($generation->id, $topic, $this->tone, $platform);
 
-                $generation->refresh()->load('variations');
+                $generation->refresh()->load('variations.generatedImages');
 
                 $platformResults[$platform] = [
                     'generation_id' => $generation->id,
                     'status' => $generation->status,
                     'variations' => $generation->variations->map(fn ($v) => [
+                        'id' => $v->id,
                         'post_text' => $v->post_text,
                         'hashtags' => $v->hashtags,
                         'character_count' => $v->character_count,
+                        'images' => $v->generatedImages
+                            ->where('status', 'completed')
+                            ->map(fn ($img) => ['id' => $img->id, 'url' => $img->image_url])
+                            ->values()
+                            ->toArray(),
                     ])->toArray(),
                 ];
             }

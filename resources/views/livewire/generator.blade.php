@@ -395,6 +395,8 @@
                                                                 </button>
                                                             @endif
                                                         </div>
+
+                                                        <x-generate-image-button :variation-id="$v['id']" />
                                                     </div>
                                                 @endforeach
                                             @endif
@@ -490,6 +492,8 @@
                                                         </button>
                                                     @endif
                                                 </div>
+
+                                                <x-generate-image-button :variation-id="$v['id']" />
                                             @endif
                                         </div>
                                     @endforeach

@@ -16,10 +16,6 @@ Route::get('generator', \App\Livewire\Generator::class)
     ->middleware(['auth'])
     ->name('generator');
 
-Route::get('image-generator', \App\Livewire\ImageGenerator::class)
-    ->middleware(['auth'])
-    ->name('image-generator');
-
 Route::get('history', \App\Livewire\History::class)
     ->middleware(['auth'])
     ->name('history');

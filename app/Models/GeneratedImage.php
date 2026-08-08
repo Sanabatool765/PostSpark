@@ -7,16 +7,16 @@ use Illuminate\Support\Facades\Storage;
 
 class GeneratedImage extends Model
 {
-    protected $fillable = ['user_id', 'team_id', 'status', 'prompt', 'negative_prompt', 'image_path', 'error_message'];
+    protected $fillable = ['user_id', 'variation_id', 'provider', 'status', 'prompt', 'provider_image_url', 'image_path', 'error_message'];
 
     public function user()
     {
         return $this->belongsTo(User::class);
     }
 
-    public function team()
+    public function variation()
     {
-        return $this->belongsTo(Team::class);
+        return $this->belongsTo(Variation::class);
     }
 
     public function getImageUrlAttribute(): ?string

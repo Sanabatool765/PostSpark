@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('generate', [GenerationController::class, 'store']);
-    Route::post('generate-image', [ImageGenerationController::class, 'store']);
+    Route::post('variations/{variation}/generate-image', [ImageGenerationController::class, 'store']);
+    Route::delete('generated-images/{generatedImage}', [ImageGenerationController::class, 'destroy']);
     Route::get('history', [GenerationController::class, 'index']);
     Route::get('saved-posts', [SavedPostController::class, 'index']);
 });

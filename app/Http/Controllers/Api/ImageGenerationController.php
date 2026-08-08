@@ -5,7 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\GeneratedImage;
 use App\Models\Team;
-use App\Services\StableDiffusionService;
+use App\Models\Variation;
+use App\Services\ImageGeneration\ImageGenerationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -13,19 +14,18 @@ use Illuminate\Support\Facades\Storage;
 class ImageGenerationController extends Controller
 {
     /**
-     * POST /api/generate-image
+     * POST /api/variations/{variation}/generate-image
      */
-    public function store(Request $request, StableDiffusionService $service)
+    public function store(Request $request, Variation $variation, ImageGenerationService $service)
     {
-        $validated = $request->validate([
-            'prompt' => 'required|string|min:3|max:1000',
-            'negative_prompt' => 'nullable|string|max:1000',
-        ]);
-
         $user = $request->user();
 
+        if ($variation->generation->user_id !== $user->id) {
+            abort(403);
+        }
+
         // Spend from the active team's shared pool when acting in a team
-        // context, otherwise from the user's personal balance — same rule
+        // context, otherwise from the user's personal balance - same rule
         // User::creditPool() applies for text generations.
         $creditSource = $user->creditPool();
         $teamId = $creditSource instanceof Team ? $creditSource->id : null;
@@ -37,20 +37,12 @@ class ImageGenerationController extends Controller
         }
 
         try {
-            $result = $service->generate($validated['prompt'], $validated['negative_prompt'] ?? '');
+            $image = $service->generateFor($variation);
         } catch (\Throwable $e) {
             Log::error('ImageGenerationController::store failed', [
+                'variation_id' => $variation->id,
                 'user_id' => $user->id,
                 'error' => $e->getMessage(),
-            ]);
-
-            GeneratedImage::create([
-                'user_id' => $user->id,
-                'team_id' => $teamId,
-                'status' => 'failed',
-                'prompt' => $validated['prompt'],
-                'negative_prompt' => $validated['negative_prompt'] ?? null,
-                'error_message' => $e->getMessage(),
             ]);
 
             return response()->json([
@@ -58,22 +50,31 @@ class ImageGenerationController extends Controller
             ], 502);
         }
 
-        $image = GeneratedImage::create([
-            'user_id' => $user->id,
-            'team_id' => $teamId,
-            'status' => 'completed',
-            'prompt' => $validated['prompt'],
-            'negative_prompt' => $validated['negative_prompt'] ?? null,
-            'image_path' => $result['image_path'],
-        ]);
-
         $teamId
             ? Team::whereKey($teamId)->decrement('credits')
             : $user->decrement('credits');
 
         return response()->json([
             'id' => $image->id,
-            'image_url' => Storage::disk('public')->url($image->image_path),
+            'image_url' => $image->image_url,
         ], 201);
+    }
+
+    /**
+     * DELETE /api/generated-images/{generatedImage}
+     */
+    public function destroy(Request $request, GeneratedImage $generatedImage)
+    {
+        if ($generatedImage->user_id !== $request->user()->id) {
+            abort(403);
+        }
+
+        if ($generatedImage->image_path) {
+            Storage::disk('public')->delete($generatedImage->image_path);
+        }
+
+        $generatedImage->delete();
+
+        return response()->json(['message' => 'Deleted.']);
     }
 }

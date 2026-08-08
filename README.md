@@ -42,6 +42,15 @@ We would like to extend our thanks to the following sponsors for funding Laravel
 - **[Redberry](https://redberry.international/laravel-development)**
 - **[Active Logic](https://activelogic.com)**
 
+## PostSpark: AI Image Generation
+
+Generated images are produced via a provider-swappable architecture (Strategy/Driver pattern) rather than being tied to one AI image service.
+
+- **`IMAGE_PROVIDER`** (`.env`) selects the active provider — see `config/image_generation.php` for the full list and their per-provider settings.
+- **`pollinations`** (the default) needs no API key and works out of the box.
+- Generation is triggered per caption card (`Variation`), not from a free-text prompt — `App\Services\ImageGeneration\ImagePromptBuilder` turns the selected caption into a professional image prompt via Gemini before it ever reaches the image provider.
+- **Adding a new provider**: implement `App\Contracts\ImageProviderInterface` (one method — take a prompt, return raw image bytes), add its config block under `config/image_generation.php`, and add one line to the `match` in `App\Services\ImageGeneration\ImageGenerationManager::driver()`. Nothing else in the codebase needs to change — `ImageGenerationService` and the controller never know which provider is active.
+
 ## Contributing
 
 Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
