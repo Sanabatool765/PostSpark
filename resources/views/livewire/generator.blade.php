@@ -269,6 +269,8 @@
                 @endif
             </div>
 
+            <x-ai-image-generator :available-variations="$this->availableVariations" />
+
             {{-- Poll for batch completion while jobs run in the background --}}
             @if (! $bulkMode && $processingState === 'processing')
                 <div wire:poll.1500ms="checkBatchStatus"></div>

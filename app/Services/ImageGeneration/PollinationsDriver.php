@@ -22,10 +22,12 @@ class PollinationsDriver implements ImageProviderInterface
                 'width' => $this->config['width'],
                 'height' => $this->config['height'],
                 'nologo' => 'true',
+                'quality' => $this->config['quality'] ?? 'high',
                 // Pollinations caches by exact URL - without a per-request random
                 // seed, every generation (including "Regenerate") would return
-                // the identical cached image for the same prompt.
-                'seed' => random_int(0, PHP_INT_MAX),
+                // the identical cached image for the same prompt. A fixed seed
+                // can still be forced via config for deterministic testing.
+                'seed' => $this->config['seed'] ?? random_int(0, PHP_INT_MAX),
             ]);
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
             throw new ImageGenerationException("Pollinations request failed: {$e->getMessage()}", previous: $e);

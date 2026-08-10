@@ -19,6 +19,7 @@ class ImageGenerationManager
 
         return match ($provider) {
             'pollinations' => new PollinationsDriver($config),
+            'huggingface' => new HuggingFaceDriver($config),
             default => throw new ImageGenerationException("Unsupported image provider: [{$provider}]"),
         };
     }

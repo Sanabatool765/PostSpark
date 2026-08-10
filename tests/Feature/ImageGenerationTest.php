@@ -14,6 +14,11 @@ use Laravel\Sanctum\Sanctum;
 beforeEach(function () {
     Storage::fake('public');
     config(['services.anthropic.fake' => true]); // ImagePromptBuilder skips the real Gemini call
+    // Pinned explicitly rather than relying on whichever provider is the
+    // app's current default - this file's driver is a fake stub regardless,
+    // but its "provider" column assertion (below) is only meaningful against
+    // a known, fixed provider name.
+    config(['image_generation.provider' => 'pollinations']);
 });
 
 /**

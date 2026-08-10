@@ -653,6 +653,41 @@ class Generator extends Component
     }
 
     /**
+     * Flattens whichever captions are currently on screen (single or bulk
+     * mode results - a user could have both from earlier in the session)
+     * into a flat list, for the AI Image Generator's "Generate From Caption"
+     * and "Use for Post" pickers. Derived entirely from existing $results /
+     * $bulkResults state - nothing new is stored.
+     */
+    #[Computed]
+    public function availableVariations()
+    {
+        $items = [];
+
+        foreach ($this->results as $platform => $group) {
+            foreach ($group['variations'] ?? [] as $v) {
+                $items[] = [
+                    'id' => $v['id'],
+                    'label' => \Illuminate\Support\Str::limit($v['post_text'], 60).' ('.ucfirst($platform).')',
+                ];
+            }
+        }
+
+        foreach ($this->bulkResults as $row) {
+            foreach ($row['platforms'] ?? [] as $platform => $group) {
+                foreach ($group['variations'] ?? [] as $v) {
+                    $items[] = [
+                        'id' => $v['id'],
+                        'label' => \Illuminate\Support\Str::limit($v['post_text'], 60).' ('.ucfirst($platform).')',
+                    ];
+                }
+            }
+        }
+
+        return $items;
+    }
+
+    /**
      * Last few generations for this user, shown in the "Recent Generations" sidebar list.
      */
     #[Computed]
